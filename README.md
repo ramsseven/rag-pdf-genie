@@ -1,232 +1,133 @@
 # PDF RAG System
 
-> **🆕 NEW: React + FastAPI Version Available!**  
-> This README covers the original Streamlit version. For the modern React frontend with FastAPI backend, see [README_REACT.md](README_REACT.md) or [QUICKSTART.md](QUICKSTART.md).
+AI-powered question-answering for PDF documents using a **microservices architecture**.
 
-AI-powered question-answering for large PDF documents using **LangChain** + **LM Studio** + **ChromaDB**.
-
----
-
-## Stack
-
-| Component | Tool | LangChain Class |
-|-----------|------|-----------------|
-| Package manager | `uv` | — |
-| PDF loading | PyMuPDF | `PyMuPDFLoader` |
-| Text splitting | LangChain | `RecursiveCharacterTextSplitter` |
-| Embedding model | `all-MiniLM-L6-v2` | `HuggingFaceEmbeddings` |
-| Vector database | ChromaDB | `Chroma` |
-| LLM (local) | LM Studio | `ChatOpenAI` (→ localhost) |
-| QA chain | LangChain | `ConversationalRetrievalChain` |
-| Memory | LangChain | `ConversationBufferMemory` |
-| Chat UI | Streamlit | — |
+**LangChain** for LLM/embedding orchestration, **Groq** (cloud) or **LM Studio** (local) for LLM inference, **ChromaDB** (local) or **Pinecone** (cloud) for vector storage, **React** frontend — all via **Docker Compose**.
 
 ---
 
-## How LangChain Connects Everything
+## Architecture
 
 ```
-PDF file
-  │
-  ▼
-PyMuPDFLoader               (LangChain) loads pages as Documents
-  │
-  ▼
-RecursiveCharacterTextSplitter  (LangChain) splits into chunks
-  │                               metadata (page, source) auto-attached
-  ▼
-HuggingFaceEmbeddings       (LangChain) wraps all-MiniLM-L6-v2
-  │                               runs locally, no server needed
-  ▼
-Chroma.from_documents()     (LangChain) embeds + stores in ChromaDB
-  │
-  │  ← at query time ─────────────────────────────────────────
-  ▼
-ConversationalRetrievalChain    (LangChain) one .invoke() call does:
-  ├── 1. embed question      (all-MiniLM-L6-v2)
-  ├── 2. search ChromaDB     (top-5 similar chunks)
-  ├── 3. build prompt        (context + question + chat history)
-  ├── 4. call LM Studio      (localhost:1234)
-  └── 5. return answer + sources
+┌─────────────────────────────────────────────────────────────┐
+│  Frontend  (React + Vite + nginx)      http://localhost      │
+│  Upload PDFs · Chat · Stats panel                            │
+└────────────────────┬────────────────────────────────────────┘
+                     │  /api/* proxied by nginx
+┌────────────────────▼────────────────────────────────────────┐
+│  API Gateway  (FastAPI)               http://localhost:8000   │
+│  PDF chunking · Orchestration · Stats                        │
+└──────┬──────────────────────────────┬───────────────────────┘
+       │                              │
+┌──────▼──────────┐       ┌───────────▼──────────┐
+│  VectorDB        │       │  LLM Service          │
+│  ChromaDB or     │       │  Groq  or  LM Studio  │
+│  Pinecone        │       │  (llama-3.1-8b-instant)│
+│  port 8001       │       │  port 8002             │
+└─────────────────┘       └────────────────────────┘
 ```
+
+### Services
+
+| Service | Port | Description |
+|---------|------|-------------|
+| `frontend` | 80 | React app served by nginx, reverse-proxies `/api/*` to gateway |
+| `api_gateway` | 8000 | REST API — PDF upload/chunking, query orchestration, stats |
+| `vectordb` | 8001 | Vector storage & retrieval (ChromaDB or Pinecone), local embeddings (all-MiniLM-L6-v2) |
+| `llm` | 8002 | LLM inference — Groq or LM Studio via `LLM_PROVIDER` env var |
+
+### LLM Provider Switching
+
+Both providers expose OpenAI-compatible APIs, so the service uses `ChatOpenAI` for both:
+
+| Provider | `LLM_PROVIDER` | Model | Requires |
+|----------|----------------|-------|----------|
+| **Groq** (cloud) | `groq` | `llama-3.1-8b-instant` | `GROQ_API_KEY` |
+| **LM Studio** (local) | `lmstudio` | any loaded model | LM Studio running on port 1234 |
+
+### Vector DB Provider Switching
+
+Switch between local (ChromaDB) and cloud (Pinecone) vector storage via `VECTOR_DB_PROVIDER`:
+
+| Provider | `VECTOR_DB_PROVIDER` | Storage | Requires |
+|----------|---------------------|---------|----------|
+| **ChromaDB** (local) | `chroma` | Persistent Docker volume | Nothing (default) |
+| **Pinecone** (cloud) | `pinecone` | Serverless cloud index | `PINECONE_API_KEY` |
 
 ---
 
 ## Prerequisites
 
-### 1. Install UV
-
-**macOS / Linux**
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-**Windows (PowerShell)**
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-**Verify**
-```bash
-uv --version
-```
+- **Docker** & **Docker Compose**
+- **Groq API key** — [console.groq.com](https://console.groq.com) (free tier available)  
+  *or* **LM Studio** running locally
+- **Pinecone API key** — [pinecone.io](https://www.pinecone.io) (free tier) — *only if using `VECTOR_DB_PROVIDER=pinecone`*
+- ChromaDB works out-of-the-box with no API keys (default provider)
 
 ---
 
-### 2. Install and Configure LM Studio
+## Quick Start
 
-1. Download from https://lmstudio.ai
-2. Open LM Studio → **Search** tab → download a model:
-   - `Mistral 7B Instruct` — recommended (8GB RAM)
-   - `Llama 3.1 8B Instruct` — strong reasoning (8GB RAM)
-   - `Phi-3 Mini Instruct` — lightweight (4GB RAM)
-3. Go to **Local Server** tab (`<->` icon)
-4. Select your downloaded model
-5. Click **Start Server**
-6. Server runs at `http://localhost:1234/v1`
-
-> Keep LM Studio open and server running whenever you use the app.
-
----
-
-## Project Setup
-
-### Step 1 — Initialise UV project
-
-```bash
-mkdir pdf-rag-system
-cd pdf-rag-system
-uv init
-uv python pin 3.11
-```
-
-### Step 2 — Create virtual environment
-
-```bash
-uv venv
-```
-
-Activate if needed:
-```bash
-# macOS / Linux
-source .venv/bin/activate
-
-# Windows
-.venv\Scripts\activate
-```
-
-### Step 3 — Install dependencies
-
-```bash
-uv add \
-  langchain \
-  langchain-community \
-  langchain-text-splitters \
-  langchain-huggingface \
-  langchain-openai \
-  langchain-chroma \
-  sentence-transformers \
-  PyMuPDF \
-  chromadb \
-  openai \
-  streamlit \
-  python-dotenv \
-  PyYAML \
-  numpy \
-  pandas \
-  tqdm \
-  pytest
-```
-
-Or from requirements.txt:
-```bash
-uv add -r requirements.txt
-```
-
-### Step 4 — Configure environment
+### 1. Configure environment
 
 ```bash
 cp .env.example .env
 ```
 
-`.env` contents (LM Studio needs no real API key):
-```bash
-LM_STUDIO_BASE_URL=http://localhost:1234/v1
-LM_STUDIO_API_KEY=lm-studio
-LM_STUDIO_MODEL=local-model
-EMBEDDING_MODEL=all-MiniLM-L6-v2
+Edit `.env` — set at minimum:
+```dotenv
+GROQ_API_KEY=gsk_your_key_here
+# ChromaDB is the default vector store — no API key needed
+# For Pinecone instead:
+# VECTOR_DB_PROVIDER=pinecone
+# PINECONE_API_KEY=your_pinecone_key_here
 ```
 
-### Step 5 — Add your PDF
-
-```bash
-cp /path/to/your/document.pdf data/pdfs/
+For LM Studio instead of Groq:
+```dotenv
+LLM_PROVIDER=lmstudio
 ```
 
-### Step 6 — Build the vector database
-
-```bash
-uv run python scripts/setup_db.py
-```
-
-Specific PDF:
-```bash
-uv run python scripts/setup_db.py --pdf data/pdfs/your_doc.pdf
-```
-
-Force re-index:
-```bash
-uv run python scripts/setup_db.py --force
-```
-
-Expected output:
-```
-[INFO] Starting PDF RAG System Setup...
-📄 Found 1 PDF(s) to process
-⚙️  Initialising LangChain components...
-📖 Processing: your_document.pdf
-   Total Chunks      : 842
-   Total Pages       : 350
-💾 Embedding 842 chunks and storing in ChromaDB...
-[OK] SETUP COMPLETE!
-```
-
-### Step 7 — Start LM Studio server
-
-Open LM Studio → Local Server tab → Start Server.
-
-### Step 8 — Launch the app
+### 2. Build and run
 
 ```bash
-uv run streamlit run app/streamlit_app.py
+# Production
+docker compose up --build -d
+
+# Development (hot-reload on service code changes)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
-Open browser at: **http://localhost:8501**
+### 3. Access
+
+- **Frontend:** http://localhost
+- **API docs:** http://localhost:8000/docs
+
+Upload PDFs via the UI and start chatting.
 
 ---
 
-## Daily Usage
+## API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/` | Service info and version |
+| `GET` | `/health` | Health check |
+| `GET` | `/status` | System status (services, vector DB, LLM provider) |
+| `POST` | `/upload` | Upload and process a PDF |
+| `POST` | `/query` | RAG query with chat history |
+| `GET` | `/pdfs` | List uploaded PDFs |
+| `DELETE` | `/pdfs/{filename}` | Delete a PDF and its vectors |
+| `POST` | `/clear` | Clear vector DB (optional: all data) |
+| `GET` | `/stats` | Chat statistics (queries, tokens, times, session duration) |
+| `POST` | `/stats/reset` | Reset statistics |
+
+### Example
 
 ```bash
-# 1. Start LM Studio server (in LM Studio UI)
-
-# 2. Start the app
-uv run streamlit run app/streamlit_app.py
-```
-
----
-
-## Utility Scripts
-
-```bash
-# Clear vector DB only
-uv run python scripts/clear_db.py
-
-# Clear everything
-uv run python scripts/clear_db.py --all --yes
-
-# Re-index after clearing
-uv run python scripts/setup_db.py
+curl -X POST http://localhost:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What is this document about?", "use_conversation": true}'
 ```
 
 ---
@@ -234,84 +135,120 @@ uv run python scripts/setup_db.py
 ## Project Structure
 
 ```
-pdf-rag-system/
-├── README.md
-├── requirements.txt
-├── pyproject.toml
-├── .python-version          # 3.11 (pinned by uv)
-├── .env
-├── .env.example
-├── config.yaml
+doc_rag/
+├── .env.example              # Environment variable template
+├── docker-compose.yml        # Production (4 containers)
+├── docker-compose.dev.yml    # Dev overlay (hot-reload)
 │
-├── data/
-│   ├── pdfs/                # ← place your PDFs here
-│   ├── processed/           # auto: chunk metadata JSON
-│   └── embeddings/          # auto: embedding cache
+├── services/
+│   ├── api_gateway/          # REST orchestrator
+│   │   ├── main.py           # FastAPI — upload, query, stats
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   │
+│   ├── vectordb/             # Vector storage service
+│   │   ├── main.py           # ChromaDB / Pinecone + HuggingFace embeddings
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   │
+│   └── llm/                  # LLM inference service
+│       ├── main.py           # Groq / LM Studio provider factory
+│       ├── requirements.txt
+│       └── Dockerfile
 │
-├── vector_db/
-│   └── chroma_db/           # auto: ChromaDB storage
+├── frontend/                 # React + Vite
+│   ├── src/
+│   │   ├── components/       # ChatInterface, PDFUpload, StatsPanel, StatusBar
+│   │   └── api/client.js     # Axios API client
+│   ├── Dockerfile            # Multi-stage: node build → nginx
+│   └── nginx.conf            # SPA fallback + /api/ proxy
 │
-├── src/
-│   ├── config.py            # YAML + .env loader
-│   ├── utils.py             # logging, validation, helpers
-│   ├── pdf_processor.py     # LangChain: PyMuPDFLoader + text splitter
-│   ├── embeddings.py        # LangChain: HuggingFaceEmbeddings (MiniLM)
-│   ├── vector_store.py      # LangChain: Chroma vector store
-│   ├── retriever.py         # LangChain: VectorStoreRetriever
-│   └── llm_handler.py       # LangChain: ChatOpenAI + QA chains + memory
-│
-├── app/
-│   └── streamlit_app.py     # Chat UI
-│
-├── scripts/
-│   ├── setup_db.py          # Build vector DB (run once)
-│   └── clear_db.py          # Reset DB / files
-│
-└── logs/
-    └── app.log
+└── data/                     # Mounted as Docker volume
+    └── pdfs/                 # Uploaded PDFs
 ```
 
 ---
 
-## LangChain Components Used
+## Environment Variables
 
-| File | LangChain Class | Purpose |
-|------|----------------|---------|
-| `pdf_processor.py` | `PyMuPDFLoader` | Load PDF pages as Documents |
-| `pdf_processor.py` | `RecursiveCharacterTextSplitter` | Split pages into chunks |
-| `embeddings.py` | `HuggingFaceEmbeddings` | Wrap all-MiniLM-L6-v2 |
-| `vector_store.py` | `Chroma` | Store/retrieve vectors |
-| `llm_handler.py` | `ChatOpenAI` | Connect to LM Studio |
-| `llm_handler.py` | `RetrievalQA` | Single-turn Q&A chain |
-| `llm_handler.py` | `ConversationalRetrievalChain` | Multi-turn chat chain |
-| `llm_handler.py` | `ConversationBufferMemory` | Chat history memory |
-| `llm_handler.py` | `PromptTemplate` | Structured prompts |
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LLM_PROVIDER` | `groq` | `groq` or `lmstudio` |
+| `GROQ_API_KEY` | — | Groq API key (required if provider=groq) |
+| `GROQ_MODEL` | `llama-3.1-8b-instant` | Groq model name |
+| `LMSTUDIO_BASE_URL` | `http://localhost:1234/v1` | LM Studio server URL |
+| `LMSTUDIO_API_KEY` | `lm-studio` | LM Studio API key |
+| `LMSTUDIO_MODEL` | `local-model` | LM Studio model name |
+| `LLM_TEMPERATURE` | `0.7` | LLM temperature |
+| `LLM_MAX_TOKENS` | `1000` | Max output tokens |
+| `VECTORDB_SERVICE_URL` | `http://vectordb:8001` | VectorDB service URL (Docker internal) |
+| `LLM_SERVICE_URL` | `http://llm:8002` | LLM service URL (Docker internal) |
+| `DATA_DIR` | `/app/data` | API gateway data directory |
+| `PINECONE_API_KEY` | — | Pinecone API key (required if provider=pinecone) |
+| `PINECONE_INDEX_NAME` | `doc-rag` | Pinecone index name |
+| `PINECONE_CLOUD` | `aws` | Pinecone cloud provider |
+| `PINECONE_REGION` | `us-east-1` | Pinecone region |
+| `VECTOR_DB_PROVIDER` | `chroma` | `chroma` or `pinecone` |
+| `CHROMA_PERSIST_DIR` | `/app/data/chroma_db` | ChromaDB persistence directory |
+| `CHROMA_COLLECTION_NAME` | `pdf_documents` | ChromaDB collection name |
+| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Embedding model (384 dims, runs locally) |
+| `CHUNK_SIZE` | `1000` | PDF text chunk size |
+| `CHUNK_OVERLAP` | `200` | Chunk overlap |
+| `TOP_K` | `5` | Number of similar chunks to retrieve |
+
+---
+
+## Development
+
+### Hot-reload mode
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+Edits to `services/*/main.py` auto-reload. Frontend is rebuilt on container restart.
+
+### View logs
+
+```bash
+docker compose logs -f              # all services
+docker compose logs -f llm          # single service
+```
+
+### Rebuild a single service
+
+```bash
+docker compose up --build llm -d
+```
 
 ---
 
 ## Troubleshooting
 
-**LM Studio not responding**
-- Check LM Studio is open and server is started on port `1234`
-- Verify: `curl http://localhost:1234/v1/models`
+**Groq API errors**
+- Verify key: `curl -H "Authorization: Bearer $GROQ_API_KEY" https://api.groq.com/openai/v1/models`
+- Check rate limits at [console.groq.com](https://console.groq.com)
 
-**`ModuleNotFoundError: langchain_huggingface`**
-```bash
-uv add langchain-huggingface
-```
+**LM Studio not responding (from Docker)**
+- `LMSTUDIO_BASE_URL` must use `http://host.docker.internal:1234/v1` (not `localhost`)
+- On **WSL2**, `host.docker.internal` may not work — use the WSL gateway IP instead:  
+  `ip route show default | awk '{print $3}'` → e.g. `http://172.25.144.1:1234/v1`
+- Ensure LM Studio server is started and bound to `0.0.0.0`
 
-**`ModuleNotFoundError: langchain_chroma`**
-```bash
-uv add langchain-chroma
-```
+**Pinecone index errors**
+- The vectordb service auto-creates the index on first request
+- Verify key: check [app.pinecone.io](https://app.pinecone.io)
+- Only used when `VECTOR_DB_PROVIDER=pinecone`
 
-**`Collection not found` on app start**
-- Run `uv run python scripts/setup_db.py` before launching the app
+**ChromaDB issues**
+- Data persisted in Docker volume `chroma_data`
+- To reset: `docker compose down -v` (removes all volumes)
 
-**Slow first run**
-- `all-MiniLM-L6-v2` (~80MB) downloads from HuggingFace on first use
-- Cached locally after that — subsequent runs are instant
+**Services not connecting**
+- Check `.env` has all required keys
+- Verify with `docker compose ps` — all 4 services should be running
+- Inspect: `docker compose logs -f api_gateway`
 
-**Out of memory**
-- Reduce `chunk_size` in `config.yaml` (try `500`)
-- Use a smaller LM Studio model (e.g. `phi-3-mini`)
+**Slow first startup**
+- `all-MiniLM-L6-v2` (~80MB) downloads inside the vectordb container on first run
+- Cached in the Docker layer after that

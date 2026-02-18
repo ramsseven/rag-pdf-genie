@@ -38,22 +38,17 @@ function StatsPanel() {
   const formatDate = (isoString) => {
     if (!isoString) return 'N/A';
     const date = new Date(isoString);
-    return date.toLocaleString();
-  };
-
-  const formatDuration = (isoString) => {
-    if (!isoString) return 'N/A';
-    const start = new Date(isoString);
-    const now = new Date();
-    const diff = now - start;
-    
-    const hours = Math.floor(diff / (1000 * 60 * 60));
-    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    
-    if (hours > 0) {
-      return `${hours}h ${minutes}m`;
-    }
-    return `${minutes}m`;
+    return date.toLocaleString('en-US', {
+      timeZone: 'America/New_York',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+      timeZoneName: 'short'
+    });
   };
 
   if (loading) {
@@ -122,7 +117,7 @@ function StatsPanel() {
         <div className="stat-item">
           <div className="stat-label">Session Duration</div>
           <div className="stat-value">
-            {formatDuration(stats?.session_start)}
+            {stats?.session_duration || 'N/A'}
           </div>
         </div>
 

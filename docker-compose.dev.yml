@@ -1,0 +1,37 @@
+# ──────────────────────────────────────────────────────────────
+# Docker Compose - Local Development
+# ──────────────────────────────────────────────────────────────
+# Use with: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+# Adds hot-reload and local volume mounts for development.
+# ──────────────────────────────────────────────────────────────
+
+services:
+
+  vectordb:
+    build:
+      context: ./services/vectordb
+    volumes:
+      - ./services/vectordb/main.py:/app/main.py
+    command: uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+
+  llm:
+    build:
+      context: ./services/llm
+    volumes:
+      - ./services/llm/main.py:/app/main.py
+    command: uvicorn main:app --host 0.0.0.0 --port 8002 --reload
+
+  api_gateway:
+    build:
+      context: ./services/api_gateway
+    volumes:
+      - ./services/api_gateway/main.py:/app/main.py
+      - ./data:/app/data
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:80"

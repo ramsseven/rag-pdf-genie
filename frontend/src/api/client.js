@@ -1,5 +1,7 @@
 import axios from 'axios';
 
+// In Docker: frontend nginx proxies /api/* to api_gateway:8000
+// In local dev: direct to localhost:8000
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 const api = axios.create({
@@ -7,6 +9,7 @@ const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+  timeout: 120000, // 2 min timeout for LLM calls
 });
 
 export const apiClient = {
@@ -51,10 +54,6 @@ export const apiClient = {
   getStats: () => api.get('/stats'),
   
   resetStats: () => api.post('/stats/reset'),
-  
-  // Agent
-  agentQuery: (question) => 
-    api.post('/agent/query', { question }),
 };
 
 export default api;

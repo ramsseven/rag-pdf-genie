@@ -1,0 +1,12 @@
+# LLM Service
+fastapi==0.115.0
+uvicorn[standard]==0.32.0
+langchain>=0.2.16
+langchain-openai>=0.1.23
+langchain-core>=0.2.38
+langchain-community>=0.2.16
+openai>=1.58.0
+httpx>=0.28.0
+python-dotenv==1.0.1
+PyYAML==6.0.2
+pydantic>=2.9.2

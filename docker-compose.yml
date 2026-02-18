@@ -1,0 +1,117 @@
+# ──────────────────────────────────────────────────────────────
+# PDF RAG System - Microservices Architecture
+# ──────────────────────────────────────────────────────────────
+# Services:
+#   1. api_gateway  (port 8000) - REST API, PDF processing, orchestration
+#   2. vectordb     (port 8001) - Vector storage (ChromaDB / Pinecone)
+#   3. llm          (port 8002) - LLM inference (LM Studio / OpenAI)
+#   4. frontend     (port 80)   - React UI served via nginx
+# ──────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Vector DB Service ────────────────────────────────────
+  vectordb:
+    build:
+      context: ./services/vectordb
+      dockerfile: Dockerfile
+    container_name: rag-vectordb
+    ports:
+      - "8001:8001"
+    environment:
+      - VECTOR_DB_PROVIDER=${VECTOR_DB_PROVIDER:-chroma}
+      - PINECONE_API_KEY=${PINECONE_API_KEY}
+      - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-doc-rag}
+      - PINECONE_CLOUD=${PINECONE_CLOUD:-aws}
+      - PINECONE_REGION=${PINECONE_REGION:-us-east-1}
+      - CHROMA_PERSIST_DIR=${CHROMA_PERSIST_DIR:-/app/data/chroma_db}
+      - CHROMA_COLLECTION_NAME=${CHROMA_COLLECTION_NAME:-pdf_documents}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-all-MiniLM-L6-v2}
+      - TOP_K=${TOP_K:-5}
+    volumes:
+      - chroma_data:/app/data/chroma_db
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+  # ── LLM Service ──────────────────────────────────────────
+  llm:
+    build:
+      context: ./services/llm
+      dockerfile: Dockerfile
+    container_name: rag-llm
+    ports:
+      - "8002:8002"
+    environment:
+      - LLM_PROVIDER=${LLM_PROVIDER:-groq}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - GROQ_MODEL=${GROQ_MODEL:-llama-3.1-8b-instant}
+      - LMSTUDIO_BASE_URL=${LMSTUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
+      - LMSTUDIO_API_KEY=${LMSTUDIO_API_KEY:-lm-studio}
+      - LMSTUDIO_MODEL=${LMSTUDIO_MODEL:-local-model}
+      - LLM_TEMPERATURE=${LLM_TEMPERATURE:-0.7}
+      - LLM_MAX_TOKENS=${LLM_MAX_TOKENS:-1000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8002/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+  # ── API Gateway ──────────────────────────────────────────
+  api_gateway:
+    build:
+      context: ./services/api_gateway
+      dockerfile: Dockerfile
+    container_name: rag-api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - VECTORDB_SERVICE_URL=http://vectordb:8001
+      - LLM_SERVICE_URL=http://llm:8002
+      - DATA_DIR=/app/data
+      - CHUNK_SIZE=${CHUNK_SIZE:-1000}
+      - CHUNK_OVERLAP=${CHUNK_OVERLAP:-200}
+    volumes:
+      - pdf_data:/app/data
+    depends_on:
+      - vectordb
+      - llm
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+  # ── Frontend ─────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: rag-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - api_gateway
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+# ── Volumes ────────────────────────────────────────────────
+volumes:
+  pdf_data:
+    driver: local
+  chroma_data:
+    driver: local
+
+# ── Network ────────────────────────────────────────────────
+networks:
+  rag-network:
+    driver: bridge
